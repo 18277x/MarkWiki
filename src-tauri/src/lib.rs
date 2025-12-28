@@ -1,4 +1,5 @@
 pub mod wiki;
+mod commands;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -25,7 +26,11 @@ pub fn run() {
             wiki::get_wiki_list,
             wiki::get_wiki_file_structure,
             wiki::create_local_wiki,
-            wiki::create_remote_wiki
+            wiki::create_remote_wiki,
+            commands::git_add_resolved_files,
+            commands::git_commit_conflicts,
+            commands::git_push_to_remote,
+            commands::complete_conflict_resolution
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
