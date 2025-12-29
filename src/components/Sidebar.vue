@@ -1,11 +1,70 @@
 <template>
-  <aside class="sidebar">
+  <aside class="sidebar" :class="{ 'collapsed': isSidebarCollapsed }">
   <CreateWikiModal
     :visible="isCreateWikiModalVisible"
     @close="closeCreateWikiModal"
     @success="onCreateWikiSuccess"
   />
+  
+  <DeleteWikiModal
+    :visible="isDeleteWikiModalVisible"
+    :wiki-name="selectedWikiName || ''"
+    @close="closeDeleteWikiModal"
+    @delete="confirmDeleteWiki"
+  />
+  
+  <CreateItemModal
+    :visible="isCreateItemModalVisible"
+    :wiki-name="selectedWikiName || ''"
+    @close="closeCreateItemModal"
+    @create="onCreateItemSuccess"
+  />
+  
+  <SyncWikiModal
+    :visible="isSyncWikiModalVisible"
+    :wiki-name="selectedWikiName || ''"
+    @close="closeSyncWikiModal"
+    @show-feature-notice="showSyncFeatureNotice"
+  />
+  
+  <SetupRemoteRepoModal
+    :visible="isSetupRemoteRepoModalVisible"
+    :wiki-name="selectedWikiName || ''"
+    @close="closeSetupRemoteRepoModal"
+    @confirm="handleSetupRemoteRepoConfirm"
+  />
+  
+  <!-- 确认弹窗组件 -->
+  <ConfirmModal
+    :visible="isConfirmModalVisible"
+    :title="confirmModalTitle"
+    :message="confirmModalMessage"
+    :confirm-text="confirmModalConfirmText"
+    :cancel-text="confirmModalCancelText"
+    :is-loading="isConfirmModalLoading"
+    :loading-text="confirmModalLoadingText"
+    @confirm="handleConfirmModalConfirm"
+    @cancel="handleConfirmModalCancel"
+  />
+  
   <div class="logo-container">
+    <svg 
+      class="icon sidebar-toggle" 
+      @click="toggleSidebarCollapse"
+      xmlns="http://www.w3.org/2000/svg" 
+      width="24" 
+      height="24" 
+      viewBox="0 0 24 24" 
+      fill="none" 
+      stroke="currentColor" 
+      stroke-width="2" 
+      stroke-linecap="round" 
+      stroke-linejoin="round"
+    >
+      <line x1="3" y1="6" x2="21" y2="6"></line>
+      <line x1="3" y1="12" x2="21" y2="12"></line>
+      <line x1="3" y1="18" x2="21" y2="18"></line>
+    </svg>
     <h1 class="logo">MarkWiki</h1>
   </div>
     
@@ -172,18 +231,46 @@
 <script setup lang="ts">
 import { ref, onMounted, Ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from '@tauri-apps/api/core';
 import FileTreeNode from './FileTreeNode.vue';
 import CreateWikiModal from './CreateWikiModal.vue';
+import ConfirmModal from './ConfirmModal.vue';
+import SyncWikiModal from './SyncWikiModal.vue';
+import DeleteWikiModal from './DeleteWikiModal.vue';
+import CreateItemModal from './CreateItemModal.vue';
+import SetupRemoteRepoModal from './SetupRemoteRepoModal.vue';
+
+// 侧边栏折叠状态 - 在移动设备上默认收起
+const isSidebarCollapsed = ref(window.innerWidth <= 768);
+
+// 监听窗口大小变化，动态调整侧边栏状态
+window.addEventListener('resize', () => {
+  isSidebarCollapsed.value = window.innerWidth <= 768;
+});
 
 // 定义知识库类型
 interface Wiki {
   name: string;
   has_remote_repo: boolean;
+  path: string;
 }
 
 // 创建知识库弹窗相关状态和方法
 const isCreateWikiModalVisible = ref(false);
+
+// 同步知识库弹窗相关状态
+const isSyncWikiModalVisible = ref(false);
+
+// 移除未使用的设置远程仓库功能
+
+// 创建文件/文件夹弹窗相关状态
+const isCreateItemModalVisible = ref(false);
+
+// 设置远程仓库弹窗相关状态
+const isSetupRemoteRepoModalVisible = ref(false);
+
+// 删除知识库弹窗相关状态
+const isDeleteWikiModalVisible = ref(false);
 
 // 定义文件节点类型
 interface FileNode {
@@ -202,6 +289,51 @@ const error = ref<string | null>(null);
 const workspaceItems: Ref<FileNode[]> = ref([]);
 const isWorkspaceLoading = ref(false);
 const workspaceError = ref<string | null>(null);
+
+// 确认弹窗相关状态
+const isConfirmModalVisible = ref(false);
+const confirmModalTitle = ref('');
+const confirmModalMessage = ref('');
+const confirmModalConfirmText = ref('确定');
+const confirmModalCancelText = ref('取消');
+const isConfirmModalLoading = ref(false);
+const confirmModalLoadingText = ref('处理中...');
+let confirmModalCallback: (() => Promise<void>) | null = null;
+
+// 显示确认弹窗
+const showConfirmModal = (title: string, message: string, callback: () => Promise<void>, confirmText = '确定', cancelText = '取消') => {
+  confirmModalTitle.value = title;
+  confirmModalMessage.value = message;
+  confirmModalConfirmText.value = confirmText;
+  confirmModalCancelText.value = cancelText;
+  confirmModalCallback = callback;
+  isConfirmModalVisible.value = true;
+};
+
+// 处理确认弹窗的确认按钮点击
+const handleConfirmModalConfirm = async () => {
+  if (confirmModalCallback && !isConfirmModalLoading.value) {
+    isConfirmModalLoading.value = true;
+    try {
+      await confirmModalCallback();
+      // 执行完回调后关闭弹窗
+      isConfirmModalVisible.value = false;
+      confirmModalCallback = null;
+    } catch (error) {
+      console.error('Confirm modal callback error:', error);
+      isConfirmModalVisible.value = false;
+      confirmModalCallback = null;
+    } finally {
+      isConfirmModalLoading.value = false;
+    }
+  }
+};
+
+// 处理确认弹窗的取消按钮点击
+const handleConfirmModalCancel = () => {
+  isConfirmModalVisible.value = false;
+  confirmModalCallback = null;
+};
 
 // 刷新知识库列表
 const refreshWikis = async () => {
@@ -244,7 +376,7 @@ const refreshWikis = async () => {
       await new Promise(resolve => setTimeout(resolve, 100));
       
       workspaceItems.value = fileStructure.children || [];
-
+  
       // 重置文件夹展开状态
       const newExpandedStates: Record<string, boolean> = {};
       const initExpandedStates = (nodes: FileNode[]) => {
@@ -262,6 +394,9 @@ const refreshWikis = async () => {
     } catch (err) {
       console.error('Failed to refresh workspace:', err);
       workspaceError.value = err instanceof Error ? err.message : '获取文件结构失败';
+      // 清空工作区文件结构，避免显示不存在的内容
+      workspaceItems.value = [];
+      folderExpandedStates.value = {};
       // 添加延迟让加载状态显示足够长时间
       await new Promise(resolve => setTimeout(resolve, 100));
     } finally {
@@ -325,6 +460,11 @@ const router = useRouter();
 
 // 存储每个文件夹的展开状态
 const folderExpandedStates: Ref<Record<string, boolean>> = ref({});
+
+// 切换侧边栏折叠状态
+const toggleSidebarCollapse = () => {
+  isSidebarCollapsed.value = !isSidebarCollapsed.value;
+};
 
 // 控制知识库和工作区折叠状态
 const isWikiCollapsed = ref(false);
@@ -398,24 +538,236 @@ const onCreateWikiSuccess = async () => {
   await refreshWikis();
 };
 
-const syncWiki = (wikiName: string) => {
-  // 这里将在后续实现同步知识库的逻辑
-  alert(`同步知识库 ${wikiName} 功能将在后续实现`);
+const syncWiki = async (wikiName: string) => {
+  selectedWikiName.value = wikiName;
+  
+  try {
+    // 显示加载中提示
+    showConfirmModal(
+      '同步中',
+      `正在同步知识库 "${wikiName}"...`,
+      async () => {}, // 空回调
+      '', // 不显示确认按钮
+      ''  // 不显示取消按钮
+    );
+    isConfirmModalLoading.value = true;
+    
+    // 调用你的 Git 同步命令
+    await invoke('git_sync', { wikiName });
+    
+    // 关闭加载提示并重置加载状态
+    isConfirmModalVisible.value = false;
+    isConfirmModalLoading.value = false;
+    
+    // 显示成功提示
+    showConfirmModal(
+      '同步成功',
+      `知识库 "${wikiName}" 同步完成！`,
+      async () => {
+        // 同步成功后刷新文件结构
+        await refreshWorkspace();
+      },
+      '确定',
+      ''
+    );
+  } catch (error) {
+    // 关闭加载提示并重置加载状态
+    isConfirmModalVisible.value = false;
+    isConfirmModalLoading.value = false;
+    
+    // 显示失败提示
+    showConfirmModal(
+      '同步失败',
+      `同步失败: ${error}`,
+      async () => {},
+      '确定',
+      ''
+    );
+  }
 };
 
-const setupRemoteRepo = (wikiName: string) => {
-  // 这里将在后续实现设置远程仓库的逻辑
-  alert(`设置知识库 ${wikiName} 远程仓库功能将在后续实现`);
+const closeSyncWikiModal = () => {
+  isSyncWikiModalVisible.value = false;
+};
+
+const showSyncFeatureNotice = () => {
+  // 先关闭同步弹窗
+  isSyncWikiModalVisible.value = false;
+  
+  // 使用setTimeout确保前一个弹窗完全关闭后再显示新的弹窗
+  setTimeout(() => {
+    // 显示功能后续实现的提示
+    showConfirmModal(
+      '功能提示',
+      `同步知识库功能将在后续实现`,
+      async () => {
+        // 这里不做任何实际操作
+      },
+      '', // 不显示确认按钮
+      ''  // 不显示取消按钮
+    );
+  }, 100);
+};
+
+const closeCreateItemModal = () => {
+  isCreateItemModalVisible.value = false;
+};
+
+const closeSetupRemoteRepoModal = () => {
+  isSetupRemoteRepoModalVisible.value = false;
+};
+
+const onCreateItemSuccess = async (type: 'file' | 'folder', name: string, parentPath: string = '') => {
+  closeCreateItemModal();
+  
+  try {
+    // 调用后端API创建文件或文件夹
+    if (type === 'file') {
+      await invoke('create_file', {
+        wikiName: selectedWikiName.value,
+        fileName: name,
+        parentPath: parentPath
+      });
+    } else {
+      await invoke('create_folder', {
+        wikiName: selectedWikiName.value,
+        folderName: name,
+        parentPath: parentPath
+      });
+    }
+    
+    // 刷新文件树结构
+    await refreshWorkspace();
+    
+    // 显示成功提示
+    showConfirmModal(
+      '成功',
+      type === 'file' ? `文件 ${name} 创建成功` : `文件夹 ${name} 创建成功`,
+      async () => {
+        // 不做任何操作
+      },
+      '确定',
+      ''
+    );
+  } catch (error) {
+    // 显示错误提示
+    showConfirmModal(
+      '错误',
+      `创建失败: ${error instanceof Error ? error.message : String(error)}`,
+      async () => {
+        // 不做任何操作
+      },
+      '确定',
+      ''
+    );
+  }
 };
 
 const deleteWiki = (wikiName: string) => {
-  // 这里将在后续实现删除知识库的逻辑
-  alert(`删除知识库 ${wikiName} 功能将在后续实现`);
+  selectedWikiName.value = wikiName;
+  isDeleteWikiModalVisible.value = true;
 };
 
+const closeDeleteWikiModal = () => {
+  isDeleteWikiModalVisible.value = false;
+};
+
+const confirmDeleteWiki = async () => {
+  // 先关闭删除弹窗
+  isDeleteWikiModalVisible.value = false;
+
+  try {
+    // 调用删除知识库的API
+    await invoke('delete_wiki', { wikiName: selectedWikiName.value });
+    
+    // 立即清空工作区文件结构，避免显示不存在的内容
+    workspaceItems.value = [];
+    
+    // 刷新知识库列表
+    await refreshWikis();
+    
+    // 使用setTimeout确保前一个弹窗完全关闭后再显示新的弹窗
+    setTimeout(() => {
+      // 显示删除成功提示
+      showConfirmModal(
+        '删除成功',
+        `知识库 ${selectedWikiName.value} 已成功删除`,
+        async () => {
+          // 重置选中状态并导航到主页
+          selectedWikiName.value = null;
+          expandedWikiName.value = null;
+          navigateTo('/');
+        },
+        '', // 不显示确认按钮
+        ''  // 不显示取消按钮
+      );
+    }, 100);
+  } catch (error) {
+    console.error('删除知识库失败:', error);
+    setTimeout(() => {
+      showConfirmModal(
+        '删除失败',
+        `删除知识库 ${selectedWikiName.value} 时发生错误: ${error instanceof Error ? error.message : String(error)}`,
+        async () => {},
+        '', // 不显示确认按钮
+        ''  // 不显示取消按钮
+      );
+    }, 100);
+  }
+};
+
+const setupRemoteRepo = (wikiName: string) => {
+  // 保存当前选中的知识库名称
+  selectedWikiName.value = wikiName;
+  // 打开设置远程仓库弹窗
+  isSetupRemoteRepoModalVisible.value = true;
+};
+
+const handleSetupRemoteRepoConfirm = async (url: string, username: string, email: string, password: string) => {
+  // 先关闭弹窗
+  isSetupRemoteRepoModalVisible.value = false;
+  
+  try {
+    // 调用后端API设置远程仓库
+    await invoke('setup_remote_repo', {
+      wikiName: selectedWikiName.value || '',
+      remoteUrl: url,
+      username: username,
+      email: email,
+      password: password
+    });
+    
+    // 显示成功提示
+    showConfirmModal(
+      '设置成功',
+      `已成功设置远程仓库: ${url}`,
+      async () => {
+        // 刷新知识库列表
+        await refreshWikis();
+      },
+      '', // 不显示确认按钮
+      ''  // 不显示取消按钮
+    );
+  } catch (error) {
+    console.error('设置远程仓库失败:', error);
+    showConfirmModal(
+      '设置失败',
+      `设置远程仓库时发生错误: ${error instanceof Error ? error.message : String(error)}`,
+      async () => {
+        // 这里不做任何实际操作
+      },
+      '', // 不显示确认按钮
+      ''  // 不显示取消按钮
+    );
+  }
+};
+
+// 删除知识库方法已移至上面
+
 const createItem = () => {
-  // 这里将在后续实现创建文件/文件夹的逻辑
-  alert('创建文件/文件夹功能将在后续实现');
+  if (selectedWikiName.value) {
+    isCreateItemModalVisible.value = true;
+  }
 };
 
 // 切换文件夹展开/收起状态
@@ -426,9 +778,30 @@ const toggleFolder = (node: FileNode) => {
 };
 
 // 处理文件点击事件
-const handleFileClick = (node: FileNode) => {
-  if (!node.is_directory) {
-    alert(`文件编辑功能将在后续实现`);
+const handleFileClick = async (node: FileNode) => {
+  if (!node.is_directory && selectedWikiName.value) {
+    try {
+      // 获取知识库根路径
+      const wikis = await invoke<Wiki[]>('get_wiki_list');
+      const wiki = wikis.find(w => w.name === selectedWikiName.value);
+      
+      if (wiki) {
+        // 计算文件相对于知识库根目录的路径
+        const rootPath = wiki.path;
+        let relativePath = node.path.replace(rootPath, '');
+        
+        // 确保路径格式正确（移除开头的斜杠）
+        if (relativePath.startsWith('/') || relativePath.startsWith('\\')) {
+          relativePath = relativePath.substring(1);
+        }
+        
+        // 导航到编辑器页面
+        router.push(`/workspace/${selectedWikiName.value}/edit/${relativePath}`);
+      }
+    } catch (error) {
+      console.error('获取知识库信息失败:', error);
+      alert(`无法打开文件: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 };
 
@@ -476,6 +849,66 @@ const handleFileClick = (node: FileNode) => {
   border-right: 1px solid #eee;
   display: flex;
   flex-direction: column;
+  transition: all 0.3s ease;
+}
+
+.sidebar.collapsed {
+  width: 50px !important;
+  overflow: hidden;
+}
+
+/* 当侧边栏收起时，隐藏所有除了展开图标的内容 */
+.sidebar.collapsed .logo-container {
+  padding: 15px 10px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  border-bottom: none;
+  height: 64px;
+  box-sizing: border-box;
+}
+
+.sidebar.collapsed .logo {
+  display: none;
+}
+
+.sidebar.collapsed .nav-menu {
+  display: none;
+}
+
+.sidebar-toggle {
+  cursor: pointer;
+  transition: transform 0.3s ease;
+  width: 24px !important;
+  height: 24px !important;
+  min-width: 24px;
+  min-height: 24px;
+  color: #666;
+}
+
+.sidebar .sidebar-toggle {
+  margin-right: 15px;
+}
+
+.sidebar.collapsed .sidebar-toggle {
+  margin-right: 0;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+/* 移动端适配 */
+@media (max-width: 768px) {
+  /* 默认在移动端显示较窄的侧边栏 */
+  .sidebar {
+    width: 200px;
+    padding-top: 20px; /* 在移动设备上，侧边栏内容下移20px */
+  }
+  
+  /* 移动端完全收起侧边栏 */
+  .sidebar.collapsed {
+    width: 50px !important;
+  }
 }
 
 .loading-item, .error-item, .empty-item {
@@ -524,6 +957,10 @@ const handleFileClick = (node: FileNode) => {
 .logo-container {
   padding: 20px;
   border-bottom: 1px solid #eee;
+  display: flex;
+  align-items: center;
+  height: 64px;
+  box-sizing: border-box;
 }
 
 .logo {
