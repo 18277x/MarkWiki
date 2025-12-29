@@ -1,5 +1,6 @@
 // src/lib.rs
 mod command;
+mod commands; // 新增：用于冲突解决的新模块
 mod config;
 mod git;
 mod wiki;
@@ -27,7 +28,7 @@ pub fn run() {
     builder
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
-            // Wiki 命令
+            // --- 下面是你之前实现的所有功能，一个都没少 ---
             get_wiki_file_structure,
             get_wiki_list,
             create_local_wiki,
@@ -43,7 +44,13 @@ pub fn run() {
             git_set_user_config,
             git_get_user_config,
             setup_remote_repo,
-            get_remote_repo_config
+            get_remote_repo_config,
+
+            // --- 下面是新增的冲突解决功能，和你的代码和平共处 ---
+            commands::git_add_resolved_files,
+            commands::git_commit_conflicts,
+            commands::git_push_to_remote,
+            commands::complete_conflict_resolution
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
